@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 from dataclasses import asdict, dataclass, field, fields
@@ -47,7 +48,10 @@ def audit_log_path() -> Path:
 
 @dataclass
 class AppSettings:
+    printer_model: str = "niimbot_b1"  # or "zebra_ql320"
+    zebra_baud: int = 19200
     serial_port: str = "/dev/ttyACM0"
+    font_family: str = ""  # installed font family; ignored if font_path is set
     font_path: str = ""
     font_size: int = 36
     bold: bool = False
@@ -70,6 +74,12 @@ class AppSettings:
     def effective_font_path(self) -> str | None:
         if self.font_path.strip():
             return self.font_path.strip()
+        if self.font_family.strip():
+            from niimbot_printer.fonts import resolve_font_file
+
+            found = resolve_font_file(self.font_family, self.bold)
+            if found:
+                return found
         bundled = bundled_bitter_font_path()
         return str(bundled) if bundled is not None else None
 
@@ -184,4 +194,9 @@ def list_serial_ports() -> list[tuple[str, str | None]]:
     out: list[tuple[str, str | None]] = []
     for p in list_ports.comports():
         out.append((p.device, p.description))
+    # USB printer-class nodes (e.g. Zebra QLn320) are not serial ports.
+    if os.path.exists("/dev/zebra-qln320"):
+        out.insert(0, ("/dev/zebra-qln320", "Zebra QLn320 (USB printer class)"))
+    for dev in sorted(glob.glob("/dev/usb/lp*")):
+        out.append((dev, "USB printer class"))
     return out

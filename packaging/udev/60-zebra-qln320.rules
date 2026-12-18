@@ -1,0 +1,5 @@
+# NOTE: must sort before 73-seat-late.rules, otherwise the uaccess tag is applied too late.
+# Zebra QLn320 (USB printer class, shows up as /dev/usb/lpN via the kernel's usblp driver).
+# uaccess: grants the logged-in desktop user access without joining the "lp" group.
+# SYMLINK: stable /dev/zebra-qln320 regardless of the lpN number.
+SUBSYSTEM=="usbmisc", KERNEL=="lp*", ATTRS{idVendor}=="0a5f", TAG+="uaccess", SYMLINK+="zebra-qln320", MODE="0660", GROUP="lp"

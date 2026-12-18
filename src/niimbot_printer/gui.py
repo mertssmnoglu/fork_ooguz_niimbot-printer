@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import wx
 
-from niimbot_printer import about_dialog, audit_log, printer, renderer, resources, settings
+from niimbot_printer import about_dialog, audit_log, fonts, printer, renderer, resources, settings, zebra
 
 __all__ = ["MainFrame", "SettingsDialog", "run_app"]
 
@@ -91,6 +91,11 @@ def _print_label_copies(name: str, cfg: settings.AppSettings) -> None:
         print(s, flush=True)
 
     dbg_fn = dbg if cfg.debug_serial else None
+    if cfg.printer_model == "zebra_ql320":
+        zebra.print_raster_zebra(
+            cfg.serial_port, w, h, rows, copies=copies, baud=cfg.zebra_baud, debug=dbg_fn
+        )
+        return
     printer.print_raster(
         cfg.serial_port,
         w,
@@ -178,6 +183,9 @@ class PretixLabelVerifyDialog(wx.Dialog):
         return self._text.GetValue().strip()
 
 
+_MODELS = [("niimbot_b1", "NIIMBOT B1"), ("zebra_ql320", "Zebra QLn320 (CPCL)")]
+
+
 class SettingsDialog(wx.Dialog):
     def __init__(self, parent: wx.Window, cfg: settings.AppSettings):
         super().__init__(parent, title="Settings", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
@@ -188,6 +196,13 @@ class SettingsDialog(wx.Dialog):
         grid = wx.FlexGridSizer(0, 2, 8, 8)
         grid.AddGrowableCol(1, 1)
 
+        grid.Add(wx.StaticText(self, label="Printer:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.model = wx.Choice(self, choices=[n for _, n in _MODELS])
+        self.model.SetSelection(
+            next((i for i, (k, _) in enumerate(_MODELS) if k == cfg.printer_model), 0)
+        )
+        grid.Add(self.model, 0, wx.EXPAND)
+
         grid.Add(wx.StaticText(self, label="Serial port:"), 0, wx.ALIGN_CENTER_VERTICAL)
         port_row = wx.BoxSizer(wx.HORIZONTAL)
         self.port_combo = wx.ComboBox(self, style=wx.CB_DROPDOWN)
@@ -197,6 +212,24 @@ class SettingsDialog(wx.Dialog):
         btn_refresh.Bind(wx.EVT_BUTTON, self._on_refresh_ports)
         port_row.Add(btn_refresh, 0, wx.LEFT, 6)
         grid.Add(port_row, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(self, label="Zebra baud rate:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.zebra_baud = wx.ComboBox(
+            self,
+            value=str(cfg.zebra_baud),
+            choices=["9600", "19200", "38400", "57600", "115200"],
+            style=wx.CB_DROPDOWN,
+        )
+        grid.Add(self.zebra_baud, 0, wx.EXPAND)
+
+        grid.Add(wx.StaticText(self, label="Font family:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        families = fonts.list_font_families()
+        self.font_family = wx.ComboBox(
+            self, value=cfg.font_family, choices=["(bundled Bitter)"] + families, style=wx.CB_DROPDOWN
+        )
+        if not cfg.font_family:
+            self.font_family.SetValue("(bundled Bitter)")
+        grid.Add(self.font_family, 0, wx.EXPAND)
 
         grid.Add(wx.StaticText(self, label="Font file (optional):"), 0, wx.ALIGN_CENTER_VERTICAL)
         font_row = wx.BoxSizer(wx.HORIZONTAL)
@@ -210,7 +243,7 @@ class SettingsDialog(wx.Dialog):
         grid.Add(
             wx.StaticText(
                 self,
-                label="Leave empty to use bundled Bitter (SIL Open Font License 1.1).",
+                label="A font file overrides the family above. Both empty: bundled Bitter (OFL 1.1).",
             ),
             0,
             wx.EXPAND,
@@ -226,7 +259,7 @@ class SettingsDialog(wx.Dialog):
         grid.Add(self.bold, 0, wx.EXPAND)
 
         grid.Add(wx.StaticText(self, label="Label width (px):"), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.width_px = wx.SpinCtrl(self, min=8, max=400, initial=cfg.label_width_px)
+        self.width_px = wx.SpinCtrl(self, min=8, max=576, initial=cfg.label_width_px)
         grid.Add(self.width_px, 0, wx.EXPAND)
 
         grid.Add(wx.StaticText(self, label="Label height (px):"), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -465,6 +498,19 @@ class SettingsDialog(wx.Dialog):
             return
         w = int(self.width_px.GetValue())
         h = int(self.height_px.GetValue())
+        model = _MODELS[self.model.GetSelection()][0]
+        max_w = zebra.ZEBRA_QLN320_MAX_WIDTH_PX if model == "zebra_ql320" else 400
+        if w > max_w:
+            wx.MessageBox(f"Label width must be at most {max_w} px for this printer.", "Settings", wx.OK | wx.ICON_WARNING)
+            return
+        try:
+            baud = int(self.zebra_baud.GetValue())
+        except ValueError:
+            wx.MessageBox("Baud rate must be a number.", "Settings", wx.OK | wx.ICON_WARNING)
+            return
+        fam = self.font_family.GetValue().strip()
+        if fam.startswith("(bundled"):
+            fam = ""
         if w % 8:
             wx.MessageBox("Label width must be a multiple of 8.", "Settings", wx.OK | wx.ICON_WARNING)
             return
@@ -490,7 +536,10 @@ class SettingsDialog(wx.Dialog):
             return
 
         self._result = settings.AppSettings(
+            printer_model=model,
+            zebra_baud=baud,
             serial_port=port,
+            font_family=fam,
             font_path=self.font_path.GetValue().strip(),
             font_size=int(self.font_size.GetValue()),
             bold=self.bold.GetValue(),
@@ -518,7 +567,7 @@ class SettingsDialog(wx.Dialog):
 
 class MainFrame(wx.Frame):
     def __init__(self):
-        super().__init__(None, title="NIIMBOT B1 printer", size=(580, 420))
+        super().__init__(None, title="Label printer", size=(580, 420))
         self._settings = settings.load_settings()
         self._session_prints = 0
         self._printing = False

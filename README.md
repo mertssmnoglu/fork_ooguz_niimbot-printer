@@ -5,7 +5,7 @@
 
 ![GitHub Release](https://img.shields.io/github/v/release/ooguz/niimbot-printer) ![PyPI - Version](https://img.shields.io/pypi/v/niimbot-printer) [![Release AppImage](https://github.com/ooguz/niimbot-printer/actions/workflows/release-appimage.yml/badge.svg)](https://github.com/ooguz/niimbot-printer/actions/workflows/release-appimage.yml) <a href="https://www.buymeacoffee.com/ooguz" target="_blank"><img src="https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png" alt="Buy Me A Coffee" style="height: 20px !important;width: 85px !important;" ></a>
 
-Desktop app to print **labels** on a **NIIMBOT B1** over USB serial. Optional logging records each successful print.
+Desktop app to print **labels** on a **NIIMBOT B1** (USB serial) or a **Zebra QLn320** (USB, CPCL). Pick the printer in **File → Settings → Printer**. Optional logging records each successful print.
 
 The app can also integrate with [Pretix](https://pretix.eu) to check-in and print badges, see the section below.
 
@@ -20,12 +20,49 @@ The app can also integrate with [Pretix](https://pretix.eu) to check-in and prin
 
 - Python 3.10+
 - System packages often needed for wxPython wheels: GTK3, etc. (on Ubuntu: `python3-pip` and a desktop environment usually pull these in).
-- USB serial access: user must be able to read/write the device (e.g. `dialout` group on GNU/Linux).
+- USB access to your printer. The user must be able to read/write the device, and the setup depends on the printer:
+  - **NIIMBOT B1** — appears as a USB serial port (`/dev/ttyACM*`); add yourself to the `dialout` group on GNU/Linux:
 
-```bash
-sudo usermod -aG dialout "$USER"
-# then log out and back in
-```
+    ```bash
+    sudo usermod -aG dialout "$USER"
+    # then log out and back in
+    ```
+
+  - **Zebra QLn320** — appears as a USB printer (`/dev/usb/lpN`); see [Zebra QLn320 on Linux](#zebra-qln320-on-linux) below.
+
+## Zebra QLn320 on Linux
+
+Use this section only if you print on a Zebra QLn320. No vendor driver is needed. The QLn320 (`0a5f:00bd`, "QLn320-203dpi CPCL") is a standard **USB printer-class** device, and the kernel's built-in `usblp` driver exposes it as `/dev/usb/lpN`. It does **not** appear as `/dev/ttyACM*` / `/dev/ttyUSB*`, so serial tools will not find it. The app writes CPCL to that node directly.
+
+1. Plug in and power on the printer, then confirm it is detected:
+
+   ```bash
+   lsusb | grep -i zebra          # Bus … ID 0a5f:00bd Zebra Technologies ZTC QLn320-203dpi CPCL
+   ls -l /dev/usb/lp*             # e.g. crw-rw---- 1 root lp 180, 1 … /dev/usb/lp1
+   ```
+
+   If `/dev/usb/lp*` is missing, load the module: `sudo modprobe usblp`.
+
+2. The node is `root:lp` with mode 660. Install the udev rule to give your desktop session access and a stable name `/dev/zebra-qln320`:
+
+   ```bash
+   sudo rm -f /etc/udev/rules.d/99-zebra-qln320.rules   # old name, if you installed it
+   sudo cp packaging/udev/60-zebra-qln320.rules /etc/udev/rules.d/
+   sudo udevadm control --reload-rules
+   sudo udevadm trigger --subsystem-match=usbmisc
+   # or simply unplug and replug the printer
+   ls -l /dev/zebra-qln320
+   ```
+
+   Alternative without the rule: `sudo usermod -aG lp "$USER"` and log out/in (the device stays `/dev/usb/lpN`, and the number can change).
+
+3. In **File → Settings** choose **Printer: Zebra QLn320 (CPCL)** and pick `/dev/zebra-qln320` (or `/dev/usb/lpN`) as the port. Set the label width/height in pixels (203 dpi; max width 576 px = 72 mm; the NIIMBOT B1 allows at most 400 px). The baud rate only applies to a real serial/RS-232 connection and is ignored over USB.
+
+Troubleshooting:
+
+- *"No permission for /dev/usb/lpN"*: step 2 not applied yet (replug after installing the rule).
+- *Printer shows up but nothing prints*: enable **Debug serial**; check the paper and that the media/label length matches the height setting. Labels with gaps need the printer calibrated (hold the feed button until it feeds a label).
+- CUPS is not required. If CUPS has claimed the printer that is fine, but stop the job queue before printing from this app.
 
 ## Run from source
 
@@ -52,7 +89,7 @@ The default typeface is **Bitter** (Latin Ext 600), bundled under `src/niimbot_p
 Copyright (c) 2011-2020, Sol Matas [www.solmatas.com](https://www.solmatas.com)
 Licensed under the **SIL Open Font License, Version 1.1** — see `src/niimbot_printer/data/fonts/OFL.txt`.
 
-You can override it in **Settings** with any TTF/OTF path.
+This applies to both printers. In **Settings** you can instead choose any installed **Font family** (the **Bold** option then picks that family's bold face), or set a TTF/OTF file path, which takes priority over the family.
 
 ### Log format (JSONL)
 
